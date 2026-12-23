@@ -6,6 +6,7 @@ import static net.kdt.pojavlaunch.Tools.currentDisplayMetrics;
 import android.Manifest;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.os.Build;
@@ -355,6 +356,7 @@ public class LauncherActivity extends BaseActivity {
 
         processFragment();
         processViews();
+        addZenithEntryButton();
 
         mRequestNotificationPermissionLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
@@ -386,6 +388,24 @@ public class LauncherActivity extends BaseActivity {
             UpdateUtils.checkDownloadedPackage(this, false, true);
             return null;
         }).execute();
+    }
+
+
+    /** ZENITH AETHER entry: floating button opening the Liquid Glass shell.
+     *  Upstream UI remains fully accessible as fallback. */
+    private void addZenithEntryButton() {
+        android.widget.Button zenithButton = new android.widget.Button(this);
+        zenithButton.setText("ZENITH");
+        zenithButton.setAllCaps(false);
+        zenithButton.setOnClickListener(v -> startActivity(new Intent(this,
+                com.movtery.zalithlauncher.zenith.screens.ZenithActivity.class)));
+        android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM | android.view.Gravity.END);
+        int margin = (int) (16 * getResources().getDisplayMetrics().density);
+        params.setMargins(margin, margin, margin, margin);
+        addContentView(zenithButton, params);
     }
 
     private void processFragment() {
