@@ -43,6 +43,9 @@ interface ZenithHost {
     fun launchGame()
     fun openUpstream(fragmentClass: Class<out Fragment>, tag: String)
     fun pickWallpaper()
+    fun pickFont()
+    fun exportTheme()
+    fun importTheme()
     fun closeShell()
 }
 
@@ -77,10 +80,18 @@ class ZenithShellView(context: Context, private val host: ZenithHost) : FrameLay
         val navWrap = FrameLayout(context).apply {
             val m = GlassTheme.dp(context, 16f)
             setPadding(m, GlassTheme.dp(context, 8f), m, m)
-            addView(navigation, LayoutParams(LayoutParams.MATCH_PARENT, GlassTheme.dp(context, 64f), Gravity.CENTER))
+            addView(navigation, LayoutParams(LayoutParams.MATCH_PARENT, GlassTheme.dp(context, ZenithPrefs.navHeightDp.toFloat()), Gravity.CENTER))
         }
         content.addView(navWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         rebuild()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // Tablet/MatePad: cap content width, center it (no GMS dependency).
+        val maxW = GlassTheme.dp(context, 840f)
+        val side = if (w > maxW) (w - maxW) / 2 else 0
+        content.setPadding(side, 0, side, 0)
     }
 
     override fun onAttachedToWindow() {
@@ -116,7 +127,7 @@ class ZenithShellView(context: Context, private val host: ZenithHost) : FrameLay
         val path = ZenithPrefs.wallpaperPath
         val bmp = if (path != null && File(path).exists())
             runCatching { BitmapFactory.decodeFile(path) }.getOrNull() else null
-        if (bmp != null) { wallpaper.setImageBitmap(bmp); wallpaper.visibility = VISIBLE }
+        if (bmp != null) { wallpaper.setImageBitmap(bmp); wallpaper.alpha = ZenithPrefs.wallpaperAlpha; wallpaper.visibility = VISIBLE }
         else { wallpaper.setImageDrawable(null); wallpaper.visibility = GONE }
     }
 
@@ -166,13 +177,34 @@ class ZenithShellView(context: Context, private val host: ZenithHost) : FrameLay
         col.addView(glassText(context, "Liquid Glass Minecraft Java Launcher", 14f, secondary = true))
         val account = runCatching { AccountsManager.currentAccount }.getOrNull()
         val version = runCatching { VersionsManager.getCurrentVersion() }.getOrNull()
-        col.addView(card("Command Center",
-            "Akun aktif: ${account?.username ?: "belum ada akun"}\n" +
-            "Versi terpilih: ${version?.getVersionName() ?: "belum ada versi terpilih"}"))
-        col.addView(button("▶  Play", accent = true) { host.launchGame() })
-        col.addView(button("Kelola Akun") { host.openUpstream(AccountFragment::class.java, AccountFragment.TAG) })
-        col.addView(button("Kelola Versi") { host.openUpstream(VersionManagerFragment::class.java, "VersionManagerFragment") })
-        col.addView(button("Kembali ke UI Zalith") { host.closeShell() })
+        val hidden = ZenithPrefs.hiddenWidgets.split(",").filter { it.isNotBlank() }.toSet()
+        val order = ZenithPrefs.widgetOrder.split(",").filter { it.isNotBlank() }
+        val widgets: Map<String, () -> View> = mapOf(
+            "account" to { card("Akun", "Akun aktif: ${account?.username ?: "belum ada akun"}") },
+            "version" to { card("Versi Terpilih", version?.getVersionName() ?: "belum ada versi terpilih") },
+            "play" to { button("▶  Play", accent = true) { host.launchGame() } },
+            "actions" to {
+                val box = LinearLayout(context).apply { orientation = VERTICAL }
+                box.addView(button("Kelola Akun") { host.openUpstream(AccountFragment::class.java, AccountFragment.TAG) })
+                box.addView(button("Kelola Versi") { host.openUpstream(VersionManagerFragment::class.java, "VersionManagerFragment") })
+                box.addView(button("Kembali ke UI Zalith") { host.closeShell() })
+                box
+            })
+        order.filter { it !in hidden }.forEach { id -> widgets[id]?.let { col.addView(it()) } }
+        col.addView(glassText(context, "Widget Dashboard (urutan & tampil):", 16f, bold = true))
+        order.forEachIndexed { i, id ->
+            col.addView(button("$id: ${if (id in hidden) "sembunyi" else "tampil"} • ketuk: ${if (i == 0) "sembunyi/tampil" else "naik"}") {
+                val ord = order.toMutableList(); val hid = hidden.toMutableSet()
+                if (i == 0) { if (id in hid) hid.remove(id) else hid.add(id) }
+                else { ord.removeAt(i); ord.add(i - 1, id) }
+                ZenithPrefs.widgetOrder = ord.joinToString(",")
+                ZenithPrefs.hiddenWidgets = hid.joinToString(",")
+                ZenithPrefs.save(context); rebuild()
+            })
+        }
+        if (hidden.isNotEmpty()) col.addView(button("Tampilkan Semua Widget") {
+            ZenithPrefs.hiddenWidgets = ""; ZenithPrefs.save(context); rebuild()
+        })
         return scroll(col)
     }
 
@@ -202,7 +234,7 @@ class ZenithShellView(context: Context, private val host: ZenithHost) : FrameLay
             val name = version.getVersionName()
             list.addView(button(if (name == current) "● $name (terpilih)" else name) {
                 VersionsManager.saveCurrentVersion(name)
-                Toast.makeText(context, "Versi terpilih: $name", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Versi terpilih: $name — konfigurasi per versi di Version Manager", Toast.LENGTH_LONG).show()
                 renderLibrary()
             })
         }
@@ -257,6 +289,35 @@ class ZenithShellView(context: Context, private val host: ZenithHost) : FrameLay
         })
         col.addView(button(if (ZenithPrefs.showNavLabels) "Label Navigasi: Tampil" else "Label Navigasi: Sembunyi") {
             ZenithPrefs.showNavLabels = !ZenithPrefs.showNavLabels; ZenithPrefs.save(context); rebuild()
+        })
+        col.addView(glassText(context, "Personalisasi Lanjutan:", 16f, bold = true))
+        col.addView(button("Impor Font TTF/OTF") { host.pickFont() })
+        col.addView(button("Hapus Font Impor") {
+            ZenithPrefs.customFontPath?.let { runCatching { File(it).delete() } }
+            ZenithPrefs.customFontPath = null; ZenithPrefs.save(context); rebuild()
+        })
+        col.addView(button("Ekspor Tema (JSON)") { host.exportTheme() })
+        col.addView(button("Impor Tema (JSON)") { host.importTheme() })
+        col.addView(button("Transparansi Wallpaper: ${(ZenithPrefs.wallpaperAlpha * 100).toInt()}% (ketuk untuk ubah)") {
+            ZenithPrefs.wallpaperAlpha = if (ZenithPrefs.wallpaperAlpha <= 0.3f) 1.0f else ZenithPrefs.wallpaperAlpha - 0.15f
+            ZenithPrefs.save(context); rebuild()
+        })
+        col.addView(button("Tinggi Navigasi: ${ZenithPrefs.navHeightDp}dp (ketuk untuk ubah, perlu buka ulang shell)") {
+            ZenithPrefs.navHeightDp = if (ZenithPrefs.navHeightDp >= 84) 52 else ZenithPrefs.navHeightDp + 8
+            ZenithPrefs.save(context); rebuild()
+        })
+        col.addView(button("Ikon Aplikasi ZENITH AETHER: ketuk untuk aktif/nonaktif") {
+            runCatching {
+                val cn = android.content.ComponentName(context, "com.movtery.zalithlauncher.zenith.ZenithLauncherAlias")
+                val pm = context.packageManager
+                val enabled = pm.getComponentEnabledSetting(cn) ==
+                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                pm.setComponentEnabledSetting(cn,
+                    if (enabled) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    android.content.pm.PackageManager.DONT_KILL_APP)
+                Toast.makeText(context, if (enabled) "Ikon ZENITH dinonaktifkan" else "Ikon ZENITH AETHER aktif di launcher", Toast.LENGTH_LONG).show()
+            }.onFailure { Toast.makeText(context, "Gagal mengubah ikon: ${it.message}", Toast.LENGTH_LONG).show() }
         })
         return scroll(col)
     }
